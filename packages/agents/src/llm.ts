@@ -1,5 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import type { ContextNode } from 'memory/vectorStore';
+import type { ContextNode } from 'memory/vectorStore.js';
 
 export async function formatRecallSuggestion(nodes: ContextNode[]): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;

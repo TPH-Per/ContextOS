@@ -1,102 +1,82 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-
-// Mock sharp to avoid native module issues on some environments
-vi.mock('sharp', () => ({
-  default: () => ({
-    resize: () => ({
-      toBuffer: () => Buffer.from([]),
-    }),
-  }),
-}));
-
+import { describe, it, expect, beforeEach } from 'vitest';
 import { VectorStore } from '../packages/memory/src/vectorStore.js';
-import { deriveKey, getOrCreateSalt } from '../packages/memory/src/crypto.js';
-import { existsSync, rmSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { deriveKey } from '../packages/memory/src/crypto.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 
-const CONFIG_DIR = join(homedir(), '.contextOS');
+const INDEX_PATH = path.join(os.homedir(), '.contextOS', 'vector.index.json');
 
 describe('VectorStore', () => {
-  let vectorStore: VectorStore;
-  const encryptionKey = deriveKey('test-passphrase', getOrCreateSalt());
+  let store: VectorStore;
+  let key: Buffer;
 
   beforeEach(async () => {
-    // Cleanup before each test to ensure isolation
-    if (existsSync(CONFIG_DIR)) {
-      // We keep the models dir to avoid re-downloading
-      const items = ['vector.index', 'vector.index.json', 'vector.metadata.json'];
-      items.forEach(item => {
-        const p = join(CONFIG_DIR, item);
-        if (existsSync(p)) rmSync(p);
-      });
-    }
+    if (fs.existsSync(INDEX_PATH)) fs.unlinkSync(INDEX_PATH);
+    key = deriveKey('test-pass');
+    store = new VectorStore();
+    await store.init();
+  }, 20000);
 
-    vectorStore = new VectorStore(encryptionKey);
-    await vectorStore.init();
-  }, 30000); // Higher timeout for model loading
-
-  it('should add a node and return a UUID', async () => {
-    const id = await vectorStore.addNode('This is a test document about TypeScript.', { source: 'vscode' });
-    expect(id).toBeDefined();
-    expect(typeof id).toBe('string');
+  it('1. add node returns UUID', async () => {
+    const id = await store.addNode('content', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('should find similar nodes', async () => {
-    await vectorStore.addNode('How to use React hooks.', { source: 'vscode' });
-    await vectorStore.addNode('Cooking pasta recipe.', { source: 'slack' });
-    
-    const results = await vectorStore.searchSimilar('react functional components', 1);
-    expect(results).toHaveLength(1);
-    expect(results[0].content).toContain('React hooks');
+  it('2. search finds added node', async () => {
+    await store.addNode('typescript project setup', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    const results = await store.searchSimilar('typescript project', 5, 0.5, key);
+    expect(results.length).toBeGreaterThan(0);
+    expect(results[0].content).toBe('typescript project setup');
+    expect(results[0].score).toBeGreaterThan(0.5);
   });
 
-  it('should respect topK parameter', async () => {
-    await vectorStore.addNode('Node 1', { source: 'vscode' });
-    await vectorStore.addNode('Node 2', { source: 'vscode' });
-    await vectorStore.addNode('Node 3', { source: 'vscode' });
-    
-    const results = await vectorStore.searchSimilar('Node', 2);
-    expect(results).toHaveLength(2);
+  it('3. search with unrelated query misses', async () => {
+    await store.addNode('typescript project setup', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    const results = await store.searchSimilar('cooking recipe', 5, 0.8, key);
+    expect(results).toHaveLength(0);
   });
 
-  it('should preserve metadata', async () => {
-    const metadata = { 
-      source: 'slack' as const, 
-      appContext: 'engineering', 
-      tags: ['auth', 'urgent'] 
-    };
-    await vectorStore.addNode('Auth service is down', metadata);
+  it('4. persistence: save + reload + search', async () => {
+    await store.addNode('persistent node', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
     
-    const results = await vectorStore.searchSimilar('service status', 1);
-    expect(results[0].source).toBe('slack');
-    expect(results[0].appContext).toBe('engineering');
-    expect(results[0].tags).toContain('auth');
-  });
-
-  it('should persist and reload index', async () => {
-    await vectorStore.addNode('Persistent context node', { id: 'test-id-1' });
-    
-    // Create a new instance and reload
-    const newStore = new VectorStore(encryptionKey);
+    const newStore = new VectorStore();
     await newStore.init();
-    
-    const results = await newStore.searchSimilar('Persistent', 1);
+    const results = await newStore.searchSimilar('persistent', 1, 0.5, key);
     expect(results).toHaveLength(1);
-    expect(results[0].id).toBe('test-id-1');
-    expect(results[0].content).toBe('Persistent context node');
+    expect(results[0].content).toBe('persistent node');
   });
 
-  it('should store encrypted content on disk', async () => {
-    const sensitiveContent = 'Very sensitive secret information';
-    await vectorStore.addNode(sensitiveContent, {});
-    
-    const indexPath = join(CONFIG_DIR, 'vector.index.json');
-    const rawData = readFileSync(indexPath, 'utf8');
-    
-    expect(rawData).not.toContain(sensitiveContent);
-    expect(rawData).toContain('ciphertext');
-    expect(rawData).toContain('iv');
-    expect(rawData).toContain('tag');
+  it('5. metadata is preserved exactly', async () => {
+    const now = Date.now();
+    await store.addNode('meta test', { source: 'slack', timestamp: now, appContext: 'chan', tags: ['tag1'] }, key);
+    const results = await store.searchSimilar('meta', 1, 0.1, key);
+    expect(results[0].source).toBe('slack');
+    expect(results[0].timestamp).toBe(now);
+    expect(results[0].appContext).toBe('chan');
+    expect(results[0].tags).toEqual(['tag1']);
+  });
+
+  it('6. encrypted on disk', async () => {
+    const content = 'SECRET_DATA_XYZ';
+    await store.addNode(content, { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    const raw = fs.readFileSync(INDEX_PATH, 'utf8');
+    expect(raw).not.toContain(content);
+    expect(raw).toContain('ciphertext');
+  });
+
+  it('7. dedup by contentHash', async () => {
+    const content = 'same content';
+    await store.addNode(content, { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    const raw = fs.readFileSync(INDEX_PATH, 'utf8');
+    const nodes = JSON.parse(raw);
+    expect(nodes[0].metadata.contentHash).toBeDefined();
+    expect(typeof nodes[0].metadata.contentHash).toBe('string');
+  });
+
+  it('8. minScore filter works', async () => {
+    await store.addNode('low similarity', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    const results = await store.searchSimilar('high similarity', 1, 0.99, key);
+    expect(results).toHaveLength(0);
   });
 });

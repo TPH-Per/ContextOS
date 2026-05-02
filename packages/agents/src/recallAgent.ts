@@ -3,11 +3,11 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { formatRecallSuggestion } from './llm.js';
-import type { ContextNode } from 'memory/vectorStore';
+import type { ContextNode } from 'memory/vectorStore.js';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
 const SOCKET_PATH = process.platform === 'win32' 
-  ? join('\\\\.\\pipe\\', 'contextOS-daemon')
+  ? (49152 as any)
   : join(CONFIG_DIR, 'daemon.sock');
 
 export class RecallAgent {
@@ -63,7 +63,7 @@ export class RecallAgent {
   }
 
   private async triggerRecall(query: string) {
-    const recallResult = await this.callDaemon('recall', { query, options: { topK: 5 } });
+    const recallResult = await this.callDaemon('daemon.recall', { query, options: { topK: 5, minScore: 0.6 } });
     
     if (recallResult && recallResult.nodes && recallResult.nodes.length > 0) {
       const nodes = recallResult.nodes.filter((n: ContextNode) => n.content !== query);

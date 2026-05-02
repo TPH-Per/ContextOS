@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v3
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20', cache: 'pnpm' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - name: Check no plaintext context on disk
+        run: |
+          if [ -d ~/.contextOS ]; then
+            if strings ~/.contextOS/*.index 2>/dev/null | grep -q "vscode\|slack"; then
+              echo "FAIL: plaintext context found on disk"
+              exit 1
+            fi
+          fi

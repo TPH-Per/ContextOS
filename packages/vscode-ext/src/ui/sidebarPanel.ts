@@ -3,9 +3,10 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
+const CONFIG_DIR = join(homedir(), '.contextOS');
 const SOCKET_PATH = process.platform === 'win32' 
-  ? join('\\\\.\\pipe\\', 'contextOS-daemon')
-  : join(homedir(), '.contextOS', 'daemon.sock');
+  ? (49152 as any)
+  : join(CONFIG_DIR, 'daemon.sock');
 
 export class SidebarPanel implements vscode.WebviewViewProvider {
   private _view?: vscode.WebviewView;

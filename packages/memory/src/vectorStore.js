@@ -1,14 +1,14 @@
-import { pipeline, env } from '@xenova/transformers';
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { pipeline, env } from '@huggingface/transformers';
 import { encryptNode, decryptNode } from './crypto.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID, createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 // Disable sharp to avoid native module issues
 env.use_sharp = false;
-const CONFIG_DIR = join(homedir(), '.contextOS');
-const MODELS_DIR = join(CONFIG_DIR, 'models');
-const INDEX_PATH = join(CONFIG_DIR, 'vector.index.json'); // Use JSON for pure JS fallback
+const CONFIG_DIR = path.join(os.homedir(), '.contextOS');
+const MODEL_CACHE = path.join(CONFIG_DIR, 'models');
+const INDEX_PATH = path.join(CONFIG_DIR, 'vector.index.json'); // JS Fallback
 function cosineSimilarity(a, b) {
     let dotProduct = 0;
     let mA = 0;
@@ -20,67 +20,58 @@ function cosineSimilarity(a, b) {
     }
     mA = Math.sqrt(mA);
     mB = Math.sqrt(mB);
+    if (mA === 0 || mB === 0)
+        return 0;
     return dotProduct / (mA * mB);
 }
 export class VectorStore {
-    extractor = null;
+    embedder = null;
     nodes = [];
-    encryptionKey;
-    constructor(encryptionKey) {
-        this.encryptionKey = encryptionKey;
-    }
     async init() {
-        if (!existsSync(CONFIG_DIR)) {
-            mkdirSync(CONFIG_DIR, { recursive: true });
+        if (!fs.existsSync(CONFIG_DIR)) {
+            fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
         }
-        if (!existsSync(MODELS_DIR)) {
-            mkdirSync(MODELS_DIR, { recursive: true });
-        }
-        this.extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
-            cache_dir: MODELS_DIR
-        });
-        if (existsSync(INDEX_PATH)) {
-            this.nodes = JSON.parse(readFileSync(INDEX_PATH, 'utf8'));
+        env.cacheDir = MODEL_CACHE;
+        this.embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+        if (fs.existsSync(INDEX_PATH)) {
+            this.nodes = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8'));
         }
     }
-    async addNode(content, metadata) {
-        if (!this.extractor)
+    async addNode(content, metadata, encryptionKey) {
+        if (!this.embedder)
             throw new Error('VectorStore not initialized');
-        const id = metadata.id || uuidv4();
-        const fullMetadata = {
-            id,
-            source: metadata.source || 'vscode',
-            timestamp: metadata.timestamp || Date.now(),
-            appContext: metadata.appContext || '',
-            tags: metadata.tags || [],
-        };
-        const output = await this.extractor(content, { pooling: 'mean', normalize: true });
-        const embedding = Array.from(output.data);
-        const encryptedContent = encryptNode(content, this.encryptionKey);
-        this.nodes.push({ metadata: fullMetadata, encryptedContent, embedding });
-        this.save();
+        const id = randomUUID();
+        const contentHash = createHash('sha256').update(content).digest('hex');
+        const embedding = await this.embed(content);
+        const encrypted = encryptNode(content, encryptionKey);
+        const fullMeta = { ...metadata, id, contentHash };
+        this.nodes.push({ metadata: fullMeta, encrypted, embedding });
+        this.persist();
         return id;
     }
-    async searchSimilar(query, topK) {
-        if (!this.extractor)
+    async searchSimilar(query, topK, minScore, encryptionKey) {
+        if (!this.embedder)
             throw new Error('VectorStore not initialized');
-        const output = await this.extractor(query, { pooling: 'mean', normalize: true });
-        const queryEmbedding = Array.from(output.data);
-        const scoredNodes = this.nodes.map(node => ({
-            node,
-            score: cosineSimilarity(queryEmbedding, node.embedding)
+        const queryEmbedding = await this.embed(query);
+        const scoredNodes = this.nodes.map(n => ({
+            ...n,
+            score: cosineSimilarity(queryEmbedding, n.embedding)
         }));
-        scoredNodes.sort((a, b) => b.score - a.score);
-        return scoredNodes.slice(0, topK).map(({ node }) => {
-            const content = decryptNode(node.encryptedContent, this.encryptionKey);
-            return {
-                ...node.metadata,
-                content
-            };
+        return scoredNodes
+            .filter(n => n.score >= minScore)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, topK)
+            .map(n => {
+            const content = decryptNode(n.encrypted, encryptionKey);
+            return { ...n.metadata, content, score: n.score };
         });
     }
-    save() {
-        writeFileSync(INDEX_PATH, JSON.stringify(this.nodes));
+    async embed(text) {
+        const output = await this.embedder(text, { pooling: 'mean', normalize: true });
+        return Array.from(output.data);
+    }
+    persist() {
+        fs.writeFileSync(INDEX_PATH, JSON.stringify(this.nodes), { mode: 0o600 });
     }
 }
 //# sourceMappingURL=vectorStore.js.map

@@ -7,7 +7,7 @@ import { shouldFilter, resolveMentions } from './filter.js';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
 const SOCKET_PATH = process.platform === 'win32' 
-  ? join('\\\\.\\pipe\\', 'contextOS-daemon')
+  ? (49152 as any)
   : join(CONFIG_DIR, 'daemon.sock');
 
 export async function startSlackAdapter(config: { token: string, appToken: string }) {

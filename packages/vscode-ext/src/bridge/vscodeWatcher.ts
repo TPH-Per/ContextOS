@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createConnection } from 'node:net';
 
+const CONFIG_DIR = join(homedir(), '.contextOS');
 const SOCKET_PATH = process.platform === 'win32' 
-  ? join('\\\\.\\pipe\\', 'contextOS-daemon')
-  : join(homedir(), '.contextOS', 'daemon.sock');
+  ? (49152 as any)
+  : join(CONFIG_DIR, 'daemon.sock');
 
 export class VSCodeWatcher {
   private lastSaveTime: Map<string, number> = new Map();

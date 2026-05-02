@@ -1,40 +1,42 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
-const CONFIG_DIR = join(homedir(), '.contextOS');
-const SALT_PATH = join(CONFIG_DIR, 'salt');
-export function getOrCreateSalt() {
-    if (!existsSync(CONFIG_DIR)) {
-        mkdirSync(CONFIG_DIR, { recursive: true });
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+const CONFIG_DIR = path.join(os.homedir(), '.contextOS');
+const SALT_FILE = path.join(CONFIG_DIR, 'salt');
+export function deriveKey(passphrase) {
+    if (!fs.existsSync(CONFIG_DIR)) {
+        fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     }
-    if (existsSync(SALT_PATH)) {
-        return readFileSync(SALT_PATH);
+    let salt;
+    if (fs.existsSync(SALT_FILE)) {
+        salt = fs.readFileSync(SALT_FILE);
     }
-    const salt = randomBytes(16);
-    writeFileSync(SALT_PATH, salt);
-    return salt;
-}
-export function deriveKey(passphrase, salt) {
-    return scryptSync(passphrase, salt, 32);
+    else {
+        salt = crypto.randomBytes(32);
+        fs.writeFileSync(SALT_FILE, salt, { mode: 0o600 });
+    }
+    return crypto.scryptSync(passphrase, salt, 32);
 }
 export function encryptNode(plaintext, key) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', key, iv);
-    let ciphertext = cipher.update(plaintext, 'utf8', 'hex');
-    ciphertext += cipher.final('hex');
-    const tag = cipher.getAuthTag().toString('hex');
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const ciphertext = Buffer.concat([
+        cipher.update(plaintext, 'utf8'),
+        cipher.final()
+    ]);
     return {
         iv: iv.toString('hex'),
-        ciphertext,
-        tag
+        ciphertext: ciphertext.toString('hex'),
+        tag: cipher.getAuthTag().toString('hex')
     };
 }
 export function decryptNode(encrypted, key) {
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(encrypted.iv, 'hex'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(encrypted.iv, 'hex'));
     decipher.setAuthTag(Buffer.from(encrypted.tag, 'hex'));
-    let plaintext = decipher.update(encrypted.ciphertext, 'hex', 'utf8');
-    plaintext += decipher.final('utf8');
-    return plaintext;
+    return Buffer.concat([
+        decipher.update(Buffer.from(encrypted.ciphertext, 'hex')),
+        decipher.final()
+    ]).toString('utf8');
 }
 //# sourceMappingURL=crypto.js.map

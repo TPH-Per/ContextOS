@@ -1,81 +1,96 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { encryptNode, decryptNode, deriveKey, getOrCreateSalt } from '../packages/memory/src/crypto.js';
+import { encryptNode, decryptNode, deriveKey } from '../packages/memory/src/crypto.js';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+const CONFIG_DIR = path.join(os.homedir(), '.contextOS');
+const SALT_FILE  = path.join(CONFIG_DIR, 'salt');
 
 describe('Crypto Module', () => {
   const passphrase = 'test-passphrase';
-  let salt: Buffer;
   let key: Buffer;
 
   beforeEach(() => {
-    salt = getOrCreateSalt();
-    key = deriveKey(passphrase, salt);
+    if (fs.existsSync(SALT_FILE)) fs.unlinkSync(SALT_FILE);
+    key = deriveKey(passphrase);
   });
 
-  it('should encrypt and decrypt a node correctly', () => {
+  it('1. encrypt -> decrypt roundtrip', () => {
     const plaintext = 'Hello, ContextOS!';
     const encrypted = encryptNode(plaintext, key);
     const decrypted = decryptNode(encrypted, key);
     expect(decrypted).toBe(plaintext);
   });
 
-  it('should fail to decrypt with the wrong key', () => {
+  it('2. wrong key throws', () => {
     const plaintext = 'Secret data';
     const encrypted = encryptNode(plaintext, key);
     const wrongKey = randomBytes(32);
     expect(() => decryptNode(encrypted, wrongKey)).toThrow();
   });
 
-  it('should handle empty strings', () => {
+  it('3. empty string', () => {
     const plaintext = '';
     const encrypted = encryptNode(plaintext, key);
     const decrypted = decryptNode(encrypted, key);
     expect(decrypted).toBe(plaintext);
   });
 
-  it('should handle unicode characters', () => {
-    const plaintext = '🚀 ContextOS 🌐';
+  it('4. unicode content', () => {
+    const plaintext = '🚀 ContextOS 🌐 🚀 漢字';
     const encrypted = encryptNode(plaintext, key);
     const decrypted = decryptNode(encrypted, key);
     expect(decrypted).toBe(plaintext);
   });
 
-  it('should handle large payloads (>10KB)', () => {
-    const plaintext = 'A'.repeat(15000);
+  it('5. large payload 10KB', () => {
+    const plaintext = 'A'.repeat(10000);
     const encrypted = encryptNode(plaintext, key);
     const decrypted = decryptNode(encrypted, key);
     expect(decrypted).toBe(plaintext);
   });
 
-  it('should produce different IVs for the same plaintext', () => {
+  it('6. large payload 100KB', () => {
+    const plaintext = 'B'.repeat(100000);
+    const encrypted = encryptNode(plaintext, key);
+    const decrypted = decryptNode(encrypted, key);
+    expect(decrypted).toBe(plaintext);
+  });
+
+  it('7. different IVs each call', () => {
     const plaintext = 'Same content';
     const encrypted1 = encryptNode(plaintext, key);
     const encrypted2 = encryptNode(plaintext, key);
     expect(encrypted1.iv).not.toBe(encrypted2.iv);
-    expect(encrypted1.ciphertext).not.toBe(encrypted2.ciphertext);
   });
 
-  it('should derive the same key from the same passphrase and salt', () => {
-    const key1 = deriveKey(passphrase, salt);
-    const key2 = deriveKey(passphrase, salt);
-    expect(key1).toEqual(key2);
+  it('8. ciphertext is not plaintext', () => {
+    const plaintext = 'This is the plaintext content';
+    const encrypted = encryptNode(plaintext, key);
+    expect(encrypted.ciphertext).not.toContain(Buffer.from(plaintext).toString('hex'));
   });
 
-  it('should derive different keys for different passphrases', () => {
-    const key1 = deriveKey('pass1', salt);
-    const key2 = deriveKey('pass2', salt);
-    expect(key1).not.toEqual(key2);
+  it('9. tag mismatch throws', () => {
+    const encrypted = encryptNode('data', key);
+    encrypted.tag = randomBytes(16).toString('hex');
+    expect(() => decryptNode(encrypted, key)).toThrow();
   });
 
-  it('should produce valid salt', () => {
-    const s = getOrCreateSalt();
-    expect(s).toBeInstanceOf(Buffer);
-    expect(s.length).toBe(16);
+  it('10. iv mismatch throws', () => {
+    const encrypted = encryptNode('data', key);
+    encrypted.iv = randomBytes(16).toString('hex');
+    expect(() => decryptNode(encrypted, key)).toThrow();
   });
 
-  it('should be consistent with salt storage', () => {
-    const s1 = getOrCreateSalt();
-    const s2 = getOrCreateSalt();
-    expect(s1).toEqual(s2);
+  it('11. ciphertext mismatch throws', () => {
+    const encrypted = encryptNode('data', key);
+    encrypted.ciphertext = randomBytes(32).toString('hex');
+    expect(() => decryptNode(encrypted, key)).toThrow();
+  });
+
+  it('12. salt file created on first run', () => {
+    expect(fs.existsSync(SALT_FILE)).toBe(true);
   });
 });

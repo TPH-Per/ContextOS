@@ -1,17 +1,15 @@
+import { encryptNode, decryptNode } from './crypto.js';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { encryptNode, decryptNode } from './crypto.js';
 const CONFIG_DIR = join(homedir(), '.contextOS');
-const DB_PATH = join(CONFIG_DIR, 'graph.json'); // Use JSON for pure JS fallback
+const DB_PATH = join(CONFIG_DIR, 'graph.json'); // JS Fallback
 export class GraphStore {
     nodes = new Map();
     edges = [];
-    encryptionKey;
-    constructor(encryptionKey) {
-        this.encryptionKey = encryptionKey;
+    constructor() {
         if (!existsSync(CONFIG_DIR)) {
-            mkdirSync(CONFIG_DIR, { recursive: true });
+            mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
         }
         this.load();
     }
@@ -23,7 +21,7 @@ export class GraphStore {
                 this.edges = data.edges;
             }
             catch (e) {
-                console.error('Failed to load graph data', e);
+                // Ignore
             }
         }
     }
@@ -32,28 +30,30 @@ export class GraphStore {
             nodes: Array.from(this.nodes.entries()),
             edges: this.edges
         };
-        writeFileSync(DB_PATH, JSON.stringify(data));
+        writeFileSync(DB_PATH, JSON.stringify(data), { mode: 0o600 });
     }
-    addNode(node) {
-        const encrypted = encryptNode(node.content, this.encryptionKey);
+    addNode(node, encryptionKey) {
+        const enc = encryptNode(node.content, encryptionKey);
         const storedNode = {
             id: node.id,
-            encrypted_content: JSON.stringify(encrypted),
+            encrypted_iv: enc.iv,
+            encrypted_ct: enc.ciphertext,
+            encrypted_tag: enc.tag,
             source: node.source,
             timestamp: node.timestamp,
             app_context: node.appContext,
+            content_hash: node.contentHash,
             tags: JSON.stringify(node.tags)
         };
         this.nodes.set(node.id, storedNode);
         this.save();
     }
     addEdge(fromId, toId, relation, weight) {
-        // Remove existing edge with same keys if any
         this.edges = this.edges.filter(e => !(e.fromId === fromId && e.toId === toId && e.relation === relation));
         this.edges.push({ fromId, toId, relation, weight });
         this.save();
     }
-    getRelated(nodeId, depth) {
+    getRelated(nodeId, depth, encryptionKey) {
         const relatedIds = new Set();
         let currentLevel = new Set([nodeId]);
         for (let d = 0; d < depth; d++) {
@@ -70,39 +70,37 @@ export class GraphStore {
             if (currentLevel.size === 0)
                 break;
         }
-        relatedIds.delete(nodeId); // Don't return self
+        relatedIds.delete(nodeId);
         const results = [];
         for (const id of relatedIds) {
             const row = this.nodes.get(id);
             if (row) {
-                results.push(this.mapRowToNode(row));
+                results.push(this.mapRowToNode(row, encryptionKey));
             }
         }
-        return results;
+        return results.sort((a, b) => b.timestamp - a.timestamp);
     }
-    findBySource(source, since) {
+    findBySource(source, sinceTimestamp, encryptionKey) {
         const results = [];
         for (const node of this.nodes.values()) {
-            if (node.source === source && node.timestamp >= since) {
-                results.push(this.mapRowToNode(node));
+            if (node.source === source && node.timestamp >= sinceTimestamp) {
+                results.push(this.mapRowToNode(node, encryptionKey));
             }
         }
-        return results;
+        return results.sort((a, b) => b.timestamp - a.timestamp);
     }
-    mapRowToNode(row) {
-        const encrypted = JSON.parse(row.encrypted_content);
-        const content = decryptNode(encrypted, this.encryptionKey);
+    mapRowToNode(row, key) {
+        const content = decryptNode({ iv: row.encrypted_iv, ciphertext: row.encrypted_ct, tag: row.encrypted_tag }, key);
         return {
             id: row.id,
             content,
             source: row.source,
             timestamp: row.timestamp,
             appContext: row.app_context,
+            contentHash: row.content_hash,
             tags: JSON.parse(row.tags)
         };
     }
-    close() {
-        // No-op for JSON store
-    }
+    close() { }
 }
 //# sourceMappingURL=graphStore.js.map

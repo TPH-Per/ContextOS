@@ -1,11 +1,11 @@
+import { encryptNode, decryptNode, type EncryptedNode } from './crypto.js';
+import type { ContextNode } from './vectorStore.js';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { encryptNode, decryptNode, type EncryptedNode } from './crypto.js';
-import type { ContextNode } from './vectorStore.js';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
-const DB_PATH = join(CONFIG_DIR, 'graph.json'); // Use JSON for pure JS fallback
+const DB_PATH = join(CONFIG_DIR, 'graph.json'); // JS Fallback
 
 interface Edge {
   fromId: string;
@@ -17,12 +17,10 @@ interface Edge {
 export class GraphStore {
   private nodes: Map<string, any> = new Map();
   private edges: Edge[] = [];
-  private encryptionKey: Buffer;
 
-  constructor(encryptionKey: Buffer) {
-    this.encryptionKey = encryptionKey;
+  constructor() {
     if (!existsSync(CONFIG_DIR)) {
-      mkdirSync(CONFIG_DIR, { recursive: true });
+      mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     }
     this.load();
   }
@@ -34,7 +32,7 @@ export class GraphStore {
         this.nodes = new Map(data.nodes);
         this.edges = data.edges;
       } catch (e) {
-        console.error('Failed to load graph data', e);
+        // Ignore
       }
     }
   }
@@ -44,31 +42,33 @@ export class GraphStore {
       nodes: Array.from(this.nodes.entries()),
       edges: this.edges
     };
-    writeFileSync(DB_PATH, JSON.stringify(data));
+    writeFileSync(DB_PATH, JSON.stringify(data), { mode: 0o600 });
   }
 
-  addNode(node: ContextNode) {
-    const encrypted = encryptNode(node.content, this.encryptionKey);
+  addNode(node: ContextNode, encryptionKey: Buffer): void {
+    const enc = encryptNode(node.content, encryptionKey);
     const storedNode = {
       id: node.id,
-      encrypted_content: JSON.stringify(encrypted),
+      encrypted_iv: enc.iv,
+      encrypted_ct: enc.ciphertext,
+      encrypted_tag: enc.tag,
       source: node.source,
       timestamp: node.timestamp,
       app_context: node.appContext,
+      content_hash: node.contentHash,
       tags: JSON.stringify(node.tags)
     };
     this.nodes.set(node.id, storedNode);
     this.save();
   }
 
-  addEdge(fromId: string, toId: string, relation: string, weight: number) {
-    // Remove existing edge with same keys if any
+  addEdge(fromId: string, toId: string, relation: string, weight: number): void {
     this.edges = this.edges.filter(e => !(e.fromId === fromId && e.toId === toId && e.relation === relation));
     this.edges.push({ fromId, toId, relation, weight });
     this.save();
   }
 
-  getRelated(nodeId: string, depth: number): ContextNode[] {
+  getRelated(nodeId: string, depth: number, encryptionKey: Buffer): ContextNode[] {
     const relatedIds = new Set<string>();
     let currentLevel = new Set([nodeId]);
 
@@ -86,42 +86,40 @@ export class GraphStore {
       if (currentLevel.size === 0) break;
     }
 
-    relatedIds.delete(nodeId); // Don't return self
+    relatedIds.delete(nodeId);
 
     const results: ContextNode[] = [];
     for (const id of relatedIds) {
       const row = this.nodes.get(id);
       if (row) {
-        results.push(this.mapRowToNode(row));
+        results.push(this.mapRowToNode(row, encryptionKey));
       }
     }
-    return results;
+    return results.sort((a, b) => b.timestamp - a.timestamp);
   }
 
-  findBySource(source: string, since: number): ContextNode[] {
+  findBySource(source: string, sinceTimestamp: number, encryptionKey: Buffer): ContextNode[] {
     const results: ContextNode[] = [];
     for (const node of this.nodes.values()) {
-      if (node.source === source && node.timestamp >= since) {
-        results.push(this.mapRowToNode(node));
+      if (node.source === source && node.timestamp >= sinceTimestamp) {
+        results.push(this.mapRowToNode(node, encryptionKey));
       }
     }
-    return results;
+    return results.sort((a, b) => b.timestamp - a.timestamp);
   }
 
-  private mapRowToNode(row: any): ContextNode {
-    const encrypted = JSON.parse(row.encrypted_content) as EncryptedNode;
-    const content = decryptNode(encrypted, this.encryptionKey);
+  private mapRowToNode(row: any, key: Buffer): ContextNode {
+    const content = decryptNode({ iv: row.encrypted_iv, ciphertext: row.encrypted_ct, tag: row.encrypted_tag }, key);
     return {
       id: row.id,
       content,
       source: row.source,
       timestamp: row.timestamp,
       appContext: row.app_context,
+      contentHash: row.content_hash,
       tags: JSON.parse(row.tags)
     };
   }
 
-  close() {
-    // No-op for JSON store
-  }
+  close() {}
 }
