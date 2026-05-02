@@ -1,12 +1,5 @@
 import * as vscode from 'vscode';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
-import { createConnection } from 'node:net';
-
-const CONFIG_DIR = join(homedir(), '.contextOS');
-const SOCKET_PATH = process.platform === 'win32' 
-  ? (49152 as any)
-  : join(CONFIG_DIR, 'daemon.sock');
+import { ipcCall } from '@contextOS/shared';
 
 export class VSCodeWatcher {
   private lastSaveTime: Map<string, number> = new Map();
@@ -60,12 +53,15 @@ export class VSCodeWatcher {
   private shouldFilter(doc: vscode.TextDocument): boolean {
     const path = doc.uri.fsPath;
     if (path.includes('node_modules') || path.includes('.git') || path.includes('dist')) return true;
-    if (path.endsWith('.lock') || path.endsWith('.log')) return true;
+    
+    const lowerPath = path.toLowerCase();
+    if (lowerPath.endsWith('.lock') || lowerPath.endsWith('.log') || lowerPath.includes('-lock.yaml') || lowerPath.includes('.lock.json')) return true;
     
     // Size check
     try {
-      // In a real extension, we'd use fs.statSync, but for MVP we just check text length
-      if (doc.getText().length > 500000) return true; // Approx 500KB
+      const text = doc.getText();
+      if (text.length > 500000) return true; // Approx 500KB
+      if (text.length < 20) return true; // Min 20 chars (RULE-G5/Phase 2 Step 2.4)
     } catch {
       return true;
     }
@@ -73,30 +69,18 @@ export class VSCodeWatcher {
     return false;
   }
 
-  private sendEvent(type: string, payload: any) {
-    const event = {
-      jsonrpc: '2.0',
-      method: 'ingest',
-      params: [{
-        content: JSON.stringify(payload), // Simplified for MVP
+  private async sendEvent(type: string, payload: any) {
+    try {
+      await ipcCall('daemon.ingest', {
+        content: JSON.stringify(payload),
         source: 'vscode',
         appContext: payload.filePath || '',
         timestamp: Date.now(),
         sessionId: vscode.env.sessionId,
-        type // Custom field
-      }],
-      id: Date.now()
-    };
-
-    try {
-      const conn = createConnection(SOCKET_PATH);
-      conn.write(JSON.stringify(event) + '\n');
-      conn.on('error', () => {
-        // Silently fail if daemon is not running
+        type
       });
-      conn.end();
     } catch {
-      // Ignore
+      // Silently fail if daemon is not running
     }
   }
 }

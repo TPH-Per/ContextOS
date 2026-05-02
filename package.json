@@ -33,6 +33,14 @@
   "pnpm": {
     "overrides": {
       "sharp": "0.34.5"
-    }
+    },
+    "ignoredBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild",
+      "hnswlib-node",
+      "onnxruntime-node",
+      "protobufjs",
+      "sharp"
+    ]
   }
 }

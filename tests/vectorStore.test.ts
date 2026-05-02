@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { VectorStore } from '../packages/memory/src/vectorStore.js';
-import { deriveKey } from '../packages/memory/src/crypto.js';
+import { VectorStore } from '../packages/memory/src/vectorStore.ts';
+import { deriveKey } from '../packages/memory/src/crypto.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -78,5 +78,24 @@ describe('VectorStore', () => {
     await store.addNode('low similarity', { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
     const results = await store.searchSimilar('high similarity', 1, 0.99, key);
     expect(results).toHaveLength(0);
+  });
+
+  it('9. index auto-resizes at 90% capacity', async () => {
+    // Init store
+    const localStore = new VectorStore();
+    await localStore.init();
+    
+    // Force set small max for testing
+    (localStore as any).maxElements = 10;
+    
+    const spy = vi.spyOn(localStore, 'resizeIndex');
+    
+    // Add 10 nodes (90% capacity reached at 9th or 10th)
+    for (let i = 0; i < 10; i++) {
+      await localStore.addNode(`content ${i}`, { source: 'vscode', timestamp: Date.now(), appContext: 'ctx', tags: [] }, key);
+    }
+    
+    expect(spy).toHaveBeenCalled();
+    expect(localStore.getMaxElements()).toBeGreaterThan(10);
   });
 });

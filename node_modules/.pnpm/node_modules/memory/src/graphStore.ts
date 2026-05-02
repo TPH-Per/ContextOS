@@ -1,5 +1,5 @@
 import { encryptNode, decryptNode, type EncryptedNode } from './crypto.js';
-import type { ContextNode } from './vectorStore.js';
+import type { ContextNode, AppSource } from './vectorStore.js';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -14,9 +14,19 @@ interface Edge {
   weight: number;
 }
 
+export interface EventRecord {
+  id: string;
+  source: string;
+  type: string;
+  payload: any;
+  timestamp: number;
+  sessionId: string;
+}
+
 export class GraphStore {
   private nodes: Map<string, any> = new Map();
   private edges: Edge[] = [];
+  private events: EventRecord[] = []; // PATCH-002: Metadata only, no content
 
   constructor() {
     if (!existsSync(CONFIG_DIR)) {
@@ -31,6 +41,7 @@ export class GraphStore {
         const data = JSON.parse(readFileSync(DB_PATH, 'utf8'));
         this.nodes = new Map(data.nodes);
         this.edges = data.edges;
+        this.events = data.events || [];
       } catch (e) {
         // Ignore
       }
@@ -40,7 +51,8 @@ export class GraphStore {
   private save() {
     const data = {
       nodes: Array.from(this.nodes.entries()),
-      edges: this.edges
+      edges: this.edges,
+      events: this.events
     };
     writeFileSync(DB_PATH, JSON.stringify(data), { mode: 0o600 });
   }
@@ -66,6 +78,20 @@ export class GraphStore {
     this.edges = this.edges.filter(e => !(e.fromId === fromId && e.toId === toId && e.relation === relation));
     this.edges.push({ fromId, toId, relation, weight });
     this.save();
+  }
+
+  // PATCH-002: Add event
+  addEvent(event: EventRecord): void {
+    this.events.push(event);
+    this.save();
+  }
+
+  // PATCH-002: Get events
+  getEvents(since: number, sources: string[], limit: number): EventRecord[] {
+    return this.events
+      .filter(e => e.timestamp >= since && sources.includes(e.source))
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, limit);
   }
 
   getRelated(nodeId: string, depth: number, encryptionKey: Buffer): ContextNode[] {
@@ -113,7 +139,7 @@ export class GraphStore {
     return {
       id: row.id,
       content,
-      source: row.source,
+      source: row.source as AppSource,
       timestamp: row.timestamp,
       appContext: row.app_context,
       contentHash: row.content_hash,

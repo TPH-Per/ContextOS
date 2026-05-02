@@ -1,14 +1,7 @@
 import pkg from '@slack/bolt';
 const { App } = pkg;
-import { createConnection } from 'node:net';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { shouldFilter, resolveMentions } from './filter.js';
-
-const CONFIG_DIR = join(homedir(), '.contextOS');
-const SOCKET_PATH = process.platform === 'win32' 
-  ? (49152 as any)
-  : join(CONFIG_DIR, 'daemon.sock');
+import { ipcCall } from '@contextOS/shared';
 
 export async function startSlackAdapter(config: { token: string, appToken: string }) {
   const app = new App({
@@ -22,32 +15,20 @@ export async function startSlackAdapter(config: { token: string, appToken: strin
 
     const content = await resolveMentions(message.text, client);
     
-    const event = {
-      jsonrpc: '2.0',
-      method: 'ingest',
-      params: [{
+    try {
+      await ipcCall('daemon.ingest', {
         content,
         source: 'slack',
         appContext: message.channel,
         timestamp: Math.floor(parseFloat(message.ts) * 1000),
-        sessionId: message.team
-      }],
-      id: Date.now()
-    };
-
-    sendToDaemon(event);
+        sessionId: message.team,
+        type: 'MESSAGE_RECEIVED'
+      });
+    } catch (err) {
+      console.error('Failed to send Slack event to daemon:', err);
+    }
   });
 
   await app.start();
   console.log('Slack adapter is running with Socket Mode');
-}
-
-function sendToDaemon(event: any) {
-  try {
-    const conn = createConnection(SOCKET_PATH);
-    conn.write(JSON.stringify(event) + '\n');
-    conn.end();
-  } catch (err) {
-    console.error('Failed to send Slack event to daemon:', err);
-  }
 }

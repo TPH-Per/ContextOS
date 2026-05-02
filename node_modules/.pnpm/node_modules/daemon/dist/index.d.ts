@@ -3,6 +3,6 @@ export declare class Daemon {
     private server;
     private startTime;
     start(): Promise<void>;
-    private promptPassphrase;
+    private resolvePassphrase;
 }
 //# sourceMappingURL=index.d.ts.map

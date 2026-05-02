@@ -1,11 +1,13 @@
 import { type ContextNode, type AppSource } from './vectorStore.js';
-export type { AppSource, ContextNode };
+import { type EventRecord } from './graphStore.js';
+export type { AppSource, ContextNode, EventRecord };
 export interface RawEvent {
     content: string;
     source: AppSource;
     appContext: string;
     timestamp: number;
     sessionId: string;
+    type?: string;
 }
 export interface IngestResult {
     nodeId: string;
@@ -31,5 +33,6 @@ export declare class MemoryCore {
     ingest(event: RawEvent): Promise<IngestResult>;
     recall(query: string, options: RecallOptions): Promise<RecallResult>;
     getRecentNodes(since: number): ContextNode[];
+    getEvents(since: number, sources: string[], limit: number): EventRecord[];
 }
 //# sourceMappingURL=index.d.ts.map

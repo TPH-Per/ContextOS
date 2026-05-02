@@ -1,13 +1,8 @@
 { 
   "extends": "../../tsconfig.base.json", 
   "compilerOptions": {
-    "rootDir": "src",
     "outDir": "dist",
-    "baseUrl": ".",
-    "paths": {
-      "memory": ["../memory/dist/index.js"],
-      "memory/*": ["../memory/dist/*"]
-    }
+    "rootDir": "src"
   },
   "include": ["src"] 
 }

@@ -39,6 +39,9 @@ importers:
 
   adapters/slack:
     dependencies:
+      '@contextOS/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@slack/bolt':
         specifier: ^4.7.2
         version: 4.7.2(@types/express@5.0.6)
@@ -54,6 +57,9 @@ importers:
 
   packages/agents:
     dependencies:
+      '@contextOS/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@google/generative-ai':
         specifier: ^0.24.1
         version: 0.24.1
@@ -70,6 +76,9 @@ importers:
 
   packages/daemon:
     dependencies:
+      '@contextOS/shared':
+        specifier: workspace:*
+        version: link:../shared
       jayson:
         specifier: ^4.3.0
         version: 4.3.0
@@ -119,8 +128,20 @@ importers:
 
   packages/sdk: {}
 
+  packages/shared:
+    devDependencies:
+      '@types/node':
+        specifier: ^25.6.0
+        version: 25.6.0
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/vscode-ext:
     dependencies:
+      '@contextOS/shared':
+        specifier: workspace:*
+        version: link:../shared
       jayson:
         specifier: ^4.3.0
         version: 4.3.0
@@ -2462,6 +2483,11 @@ packages:
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  typescript@6.0.3:
+    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
     hasBin: true
 
@@ -5024,6 +5050,8 @@ snapshots:
       mime-types: 3.0.2
 
   typescript@5.9.3: {}
+
+  typescript@6.0.3: {}
 
   ufo@1.6.4: {}
 

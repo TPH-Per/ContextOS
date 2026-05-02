@@ -7,6 +7,7 @@ const DB_PATH = join(CONFIG_DIR, 'graph.json'); // JS Fallback
 export class GraphStore {
     nodes = new Map();
     edges = [];
+    events = []; // PATCH-002: Metadata only, no content
     constructor() {
         if (!existsSync(CONFIG_DIR)) {
             mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
@@ -19,6 +20,7 @@ export class GraphStore {
                 const data = JSON.parse(readFileSync(DB_PATH, 'utf8'));
                 this.nodes = new Map(data.nodes);
                 this.edges = data.edges;
+                this.events = data.events || [];
             }
             catch (e) {
                 // Ignore
@@ -28,7 +30,8 @@ export class GraphStore {
     save() {
         const data = {
             nodes: Array.from(this.nodes.entries()),
-            edges: this.edges
+            edges: this.edges,
+            events: this.events
         };
         writeFileSync(DB_PATH, JSON.stringify(data), { mode: 0o600 });
     }
@@ -52,6 +55,18 @@ export class GraphStore {
         this.edges = this.edges.filter(e => !(e.fromId === fromId && e.toId === toId && e.relation === relation));
         this.edges.push({ fromId, toId, relation, weight });
         this.save();
+    }
+    // PATCH-002: Add event
+    addEvent(event) {
+        this.events.push(event);
+        this.save();
+    }
+    // PATCH-002: Get events
+    getEvents(since, sources, limit) {
+        return this.events
+            .filter(e => e.timestamp >= since && sources.includes(e.source))
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .slice(0, limit);
     }
     getRelated(nodeId, depth, encryptionKey) {
         const relatedIds = new Set();

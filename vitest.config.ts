@@ -10,6 +10,7 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     alias: {
       'memory': path.resolve(__dirname, './packages/memory/src'),
+      '@contextOS/shared': path.resolve(__dirname, './packages/shared/src'),
     }
   }
 });

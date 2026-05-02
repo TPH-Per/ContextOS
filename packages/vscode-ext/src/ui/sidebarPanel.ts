@@ -1,12 +1,10 @@
 import * as vscode from 'vscode';
-import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { ipcCall } from '@contextOS/shared';
+import crypto from 'node:crypto';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
-const SOCKET_PATH = process.platform === 'win32' 
-  ? (49152 as any)
-  : join(CONFIG_DIR, 'daemon.sock');
 
 export class SidebarPanel implements vscode.WebviewViewProvider {
   private _view?: vscode.WebviewView;
@@ -25,36 +23,41 @@ export class SidebarPanel implements vscode.WebviewViewProvider {
       localResourceRoots: [this._extensionUri]
     };
 
-    webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
+    const nonce = this.getNonce();
+    webviewView.webview.html = this._getHtmlForWebview(webviewView.webview, nonce);
 
     webviewView.webview.onDidReceiveMessage(async (data) => {
       switch (data.type) {
         case 'recall': {
-          const results = await this.callDaemon('recall', { query: data.content });
+          const results = await ipcCall<any>('daemon.recall', { query: data.content });
           webviewView.webview.postMessage({ type: 'results', results });
           break;
         }
-        case 'refresh': {
-          // In a real app, we'd fetch the latest 10 nodes
-          // For MVP, we'll just mock it or assume the daemon has them
+        case 'dismiss': {
+          // Handle dismiss logic if needed
+          break;
+        }
+        case 'jumpToFile': {
+          if (data.uri) {
+            vscode.commands.executeCommand('vscode.open', vscode.Uri.file(data.uri));
+          }
           break;
         }
       }
     });
-
-    // Auto-refresh poll
-    setInterval(async () => {
-      if (this._view && this._view.visible) {
-        // Fetch status or latest nodes
-      }
-    }, 30000);
   }
 
-  private _getHtmlForWebview(webview: vscode.Webview) {
+  private _getHtmlForWebview(webview: vscode.Webview, nonce: string) {
+    const cspSource = webview.cspSource;
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'none';
+               style-src ${cspSource} 'unsafe-inline';
+               script-src 'nonce-${nonce}';
+               font-src ${cspSource};">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
         body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background-color: var(--vscode-editor-background); padding: 10px; }
@@ -72,14 +75,31 @@ export class SidebarPanel implements vscode.WebviewViewProvider {
         <div class="node-card">
             <div class="node-header">vscode · Just now</div>
             <div class="node-content">Welcome to ContextOS. Open a file to start capturing context.</div>
+            <button class="related-btn" data-action="related" data-content="Welcome">Related</button>
         </div>
     </div>
-    <script>
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
+
+        document.addEventListener('click', (e) => {
+          const target = e.target;
+          const action = target.dataset.action;
+
+          if (action === 'dismiss') {
+            vscode.postMessage({ type: 'dismiss', nodeId: target.dataset.nodeId });
+          }
+          if (action === 'jumpToFile') {
+            vscode.postMessage({ type: 'jumpToFile', uri: target.dataset.uri });
+          }
+          if (action === 'related') {
+            vscode.postMessage({ type: 'recall', content: target.dataset.content });
+          }
+        });
+
         window.addEventListener('message', event => {
             const message = event.data;
             if (message.type === 'results') {
-                // Render results
+                // Render results logic
             }
         });
     </script>
@@ -87,27 +107,7 @@ export class SidebarPanel implements vscode.WebviewViewProvider {
 </html>`;
   }
 
-  private async callDaemon(method: string, params: any): Promise<any> {
-    return new Promise((resolve) => {
-      const conn = createConnection(SOCKET_PATH);
-      const request = JSON.stringify({
-        jsonrpc: '2.0',
-        method,
-        params,
-        id: Date.now()
-      }) + '\n';
-
-      conn.write(request);
-      conn.on('data', (data) => {
-        try {
-          const res = JSON.parse(data.toString());
-          resolve(res.result);
-        } catch {
-          resolve(null);
-        }
-        conn.end();
-      });
-      conn.on('error', () => resolve(null));
-    });
+  private getNonce(): string {
+    return crypto.randomBytes(16).toString('base64');
   }
 }

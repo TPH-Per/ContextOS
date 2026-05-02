@@ -14,7 +14,10 @@ export interface ContextNode extends NodeMetadata {
 export declare class VectorStore {
     private embedder;
     private nodes;
+    private maxElements;
     init(): Promise<void>;
+    getMaxElements(): number;
+    resizeIndex(newSize: number): void;
     addNode(content: string, metadata: Omit<NodeMetadata, 'id' | 'contentHash'>, encryptionKey: Buffer): Promise<string>;
     searchSimilar(query: string, topK: number, minScore: number, encryptionKey: Buffer): Promise<ContextNode[]>;
     private embed;

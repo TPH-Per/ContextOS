@@ -1,6 +1,6 @@
 import { VectorStore } from './vectorStore.js';
 import { GraphStore } from './graphStore.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 export class MemoryCore {
     vectorStore;
     graphStore;
@@ -13,10 +13,19 @@ export class MemoryCore {
     }
     async init() {
         await this.vectorStore.init();
-        // In real app, populate hashToId from GraphStore
     }
     async ingest(event) {
         const hash = createHash('sha256').update(event.content).digest('hex');
+        // PATCH-002: Always add to events table (metadata only)
+        const eventId = randomUUID();
+        this.graphStore.addEvent({
+            id: eventId,
+            source: event.source,
+            type: event.type || 'UNKNOWN',
+            payload: { appContext: event.appContext },
+            timestamp: event.timestamp,
+            sessionId: event.sessionId
+        });
         if (this.hashToId.has(hash)) {
             return { nodeId: this.hashToId.get(hash), deduplicated: true, autoLinkedTo: [] };
         }
@@ -37,7 +46,7 @@ export class MemoryCore {
         };
         this.graphStore.addNode(node, this.encryptionKey);
         this.hashToId.set(hash, nodeId);
-        // Auto-linking rule (Step 1.6 V2)
+        // Auto-linking rule
         const similar = await this.vectorStore.searchSimilar(event.content, 5, 0.75, this.encryptionKey);
         const linkedIds = [];
         for (const sNode of similar) {
@@ -51,18 +60,13 @@ export class MemoryCore {
     }
     async recall(query, options) {
         const start = Date.now();
-        // 1. Vector Search
         const vectorNodes = await this.vectorStore.searchSimilar(query, options.topK, options.minScore, this.encryptionKey);
-        console.log(`MemoryCore: vector search found ${vectorNodes.length} nodes for query "${query}"`);
         const resultNodesMap = new Map();
         vectorNodes.forEach(n => resultNodesMap.set(n.id, n));
-        // 2. Graph Traversal from top results (Step 1.6/Recall Spec)
         for (const vNode of vectorNodes) {
             const related = this.graphStore.getRelated(vNode.id, 2, this.encryptionKey);
             for (const rNode of related) {
                 if (!resultNodesMap.has(rNode.id)) {
-                    // If node from graph is not in vector results, we add it
-                    // We can assign a slightly lower score or keep it as is
                     resultNodesMap.set(rNode.id, rNode);
                 }
             }
@@ -83,6 +87,10 @@ export class MemoryCore {
             allRecent = allRecent.concat(this.graphStore.findBySource(source, since, this.encryptionKey));
         }
         return allRecent.sort((a, b) => b.timestamp - a.timestamp);
+    }
+    // PATCH-002: Exposed for daemon.events
+    getEvents(since, sources, limit) {
+        return this.graphStore.getEvents(since, sources, limit);
     }
 }
 //# sourceMappingURL=index.js.map

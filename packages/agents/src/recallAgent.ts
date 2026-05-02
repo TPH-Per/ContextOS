@@ -1,14 +1,13 @@
-import jayson from 'jayson/promise/index.js';
-import { createConnection } from 'node:net';
+import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { formatRecallSuggestion } from './llm.js';
 import type { ContextNode } from 'memory/vectorStore.js';
+import { ipcCall } from '@contextOS/shared';
+import type { AgentEvent } from './types.js';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
-const SOCKET_PATH = process.platform === 'win32' 
-  ? (49152 as any)
-  : join(CONFIG_DIR, 'daemon.sock');
+const ERROR_LOG = join(CONFIG_DIR, 'error.log');
 
 export class RecallAgent {
   private lastPollTime = Date.now();
@@ -29,7 +28,9 @@ export class RecallAgent {
   private async poll() {
     const now = Date.now();
     console.log(`Polling daemon for events since ${this.lastPollTime}...`);
-    const events = await this.callDaemon('getRecentEvents', { since: this.lastPollTime });
+    
+    // PATCH-003: Implement fetchNewEvents
+    const events = await this.fetchNewEvents(this.lastPollTime);
     this.lastPollTime = now;
 
     if (!events || events.length === 0) {
@@ -40,19 +41,13 @@ export class RecallAgent {
     console.log(`Processing ${events.length} new events...`);
     for (const event of events) {
       let query: string | null = null;
-      let payload: any = {};
-      try {
-        payload = JSON.parse(event.content);
-      } catch {
-        payload = { text: event.content };
-      }
 
       if (event.source === 'vscode') {
-        if (payload.filePath) {
-          query = payload.content ? payload.content.slice(0, 500) : (payload.filePath + ' ' + (payload.language || ''));
+        if (event.type === 'FILE_SWITCH' || event.type === 'FILE_SAVE') {
+          query = event.payload.content ? event.payload.content.slice(0, 500) : (event.payload.filePath + ' ' + (event.payload.language || ''));
         }
       } else if (event.source === 'slack') {
-        query = payload.text;
+        query = event.payload.text || null;
       }
 
       if (query) {
@@ -62,54 +57,44 @@ export class RecallAgent {
     }
   }
 
-  private async triggerRecall(query: string) {
-    const recallResult = await this.callDaemon('daemon.recall', { query, options: { topK: 5, minScore: 0.6 } });
-    
-    if (recallResult && recallResult.nodes && recallResult.nodes.length > 0) {
-      const nodes = recallResult.nodes.filter((n: ContextNode) => n.content !== query);
-      console.log(`Found ${nodes.length} relevant nodes (excluding self).`);
-      
-      if (nodes.length > 0) {
-        const suggestion = await formatRecallSuggestion(nodes);
-        console.log('RecallAgent Suggestion:', suggestion);
-      }
-    } else {
-      console.log('No relevant nodes found in recall.');
+  // PATCH-003: fetchNewEvents exact implementation
+  private async fetchNewEvents(since: number): Promise<AgentEvent[]> {
+    try {
+      const response = await ipcCall<{ events: AgentEvent[], count: number }>('daemon.events', {
+        since,
+        sources: ['vscode', 'slack'],
+        limit: 50
+      });
+      return response.events as AgentEvent[];
+    } catch (err) {
+      // Log but never throw — agent loop must be resilient
+      appendFileSync(ERROR_LOG, `[RecallAgent] fetchNewEvents failed: ${String(err)}\n`);
+      return [];
     }
   }
 
-  private async callDaemon(method: string, params: any): Promise<any> {
-    return new Promise((resolve, reject) => {
-      try {
-        const conn = createConnection(SOCKET_PATH);
-        const request = JSON.stringify({
-          jsonrpc: '2.0',
-          method,
-          params: [params],
-          id: Date.now()
-        }) + '\n';
-
-        conn.write(request);
-        conn.on('data', (data) => {
-          try {
-            const res = JSON.parse(data.toString());
-            resolve(res.result);
-          } catch {
-            resolve(null);
-          }
-          conn.end();
-        });
-        conn.on('error', (err) => {
-          reject(err);
-        });
-      } catch (err) {
-        reject(err);
+  private async triggerRecall(query: string) {
+    try {
+      const recallResult = await ipcCall<any>('daemon.recall', { query, options: { topK: 5, minScore: 0.6 } });
+      
+      if (recallResult && recallResult.nodes && recallResult.nodes.length > 0) {
+        const nodes = recallResult.nodes.filter((n: ContextNode) => n.content !== query);
+        console.log(`Found ${nodes.length} relevant nodes (excluding self).`);
+        
+        if (nodes.length > 0) {
+          const suggestion = await formatRecallSuggestion(nodes);
+          await ipcCall('daemon.suggest', { summary: suggestion });
+        }
+      } else {
+        console.log('No relevant nodes found in recall.');
       }
-    });
+    } catch (err) {
+      appendFileSync(ERROR_LOG, `[RecallAgent] triggerRecall failed: ${String(err)}\n`);
+    }
   }
 }
 
-if (process.argv[1] && (process.argv[1].endsWith('recallAgent.js') || process.argv[1].endsWith('recallAgent.ts'))) {
+if (process.argv[1]?.includes('recallAgent')) {
   const agent = new RecallAgent();
   agent.start().catch(console.error);
 }

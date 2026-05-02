@@ -5,7 +5,6 @@ import { deriveKey } from 'memory/crypto.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
-import readline from 'node:readline/promises';
 
 const CONFIG_DIR = join(homedir(), '.contextOS');
 const SOCKET_PATH = process.platform === 'win32' 
@@ -19,7 +18,7 @@ export class Daemon {
   private startTime = Date.now();
 
   async start() {
-    const passphrase = process.env.CONTEXTOS_PASSPHRASE || await this.promptPassphrase();
+    const passphrase = await this.resolvePassphrase();
     const key = deriveKey(passphrase);
 
     this.memoryCore = new MemoryCore(key);
@@ -76,9 +75,23 @@ export class Daemon {
         }
       },
       'daemon.suggest': async (params: any) => {
-        console.log('RecallAgent Suggestion:', params.summary || params[0]?.summary);
+        const p = Array.isArray(params) ? params[0] : params;
+        console.log('RecallAgent Suggestion:', p.summary);
         return { displayed: true };
       },
+      // PATCH-002: daemon.events
+      'daemon.events': async (params: any) => {
+        try {
+          const p = Array.isArray(params) ? params[0] : params;
+          const { since = 0, sources = ['vscode', 'slack'], limit = 50 } = p;
+          const events = this.memoryCore!.getEvents(since, sources, limit);
+          return { events, count: events.length };
+        } catch (e: any) {
+          console.error('Event query error:', e);
+          throw { code: -32006, message: 'EventQueryError', data: e?.message || String(e) };
+        }
+      },
+      // Deprecated Internal method
       'getRecentEvents': async (params: any) => {
         const since = params.since || params[0]?.since;
         return this.memoryCore!.getRecentNodes(since);
@@ -97,15 +110,24 @@ export class Daemon {
     });
   }
 
-  private async promptPassphrase(): Promise<string> {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const pass = await rl.question('Enter ContextOS passphrase: ');
-    rl.close();
-    return pass;
+  private async resolvePassphrase(): Promise<string> {
+    if (process.env.CONTEXTOS_PASSPHRASE) {
+      return process.env.CONTEXTOS_PASSPHRASE;
+    }
+    if (!process.stdin.isTTY) {
+      throw new Error('No TTY detected and CONTEXTOS_PASSPHRASE env var not set.');
+    }
+    const { createInterface } = await import('node:readline');
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    return new Promise((resolve) => {
+      rl.question('ContextOS passphrase: ', (answer) => {
+        rl.close();
+        resolve(answer);
+      });
+    });
   }
 }
 
-// Run if this is the entry point
 if (process.argv[1]?.includes('daemon')) {
   const daemon = new Daemon();
   daemon.start().catch(console.error);
