@@ -21,12 +21,32 @@ export class Daemon {
         this.memoryCore = new MemoryCore(key);
         await this.memoryCore.init();
         const methods = {
-            ingest: async (event) => {
-                return await this.memoryCore.ingest(event);
+            ingest: async (args) => {
+                try {
+                    const event = args.content ? args : args[0];
+                    console.log(`Daemon: ingesting from ${event.source}`);
+                    const id = await this.memoryCore.ingest(event);
+                    console.log(`Daemon: ingested node ${id}`);
+                    return id;
+                }
+                catch (error) {
+                    console.error('Daemon ingest error:', error);
+                    throw error;
+                }
             },
             recall: async (args) => {
-                const { query, options } = args;
-                return await this.memoryCore.recall(query, options);
+                try {
+                    const query = args.query || args[0]?.query || args[0];
+                    const options = args.options || args[1] || {};
+                    console.log(`Daemon: recall query "${query}"`);
+                    const result = await this.memoryCore.recall(query, options);
+                    console.log(`Daemon: recall found ${result.nodes.length} nodes`);
+                    return result;
+                }
+                catch (error) {
+                    console.error('Daemon recall error:', error);
+                    throw error;
+                }
             },
             status: async () => {
                 return {
@@ -34,6 +54,13 @@ export class Daemon {
                     nodeCount: 'unknown',
                     activeSources: ['vscode', 'slack']
                 };
+            },
+            getRecentEvents: async (args) => {
+                const since = args.since || args[0]?.since;
+                console.log(`Daemon: getRecentEvents since ${since}`);
+                const nodes = this.memoryCore.getRecentNodes(since);
+                console.log(`Daemon: found ${nodes.length} nodes`);
+                return nodes;
             }
         };
         // Use regular jayson (non-promise version) for easier TCP server setup if needed

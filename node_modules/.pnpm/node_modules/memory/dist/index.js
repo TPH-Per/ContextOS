@@ -46,6 +46,15 @@ export class MemoryCore {
         }
         return id;
     }
+    getRecentNodes(since) {
+        // We'll use the graph store to find recent nodes from any source
+        const sources = ['vscode', 'slack', 'gmail', 'notion', 'github'];
+        let allRecent = [];
+        for (const source of sources) {
+            allRecent = allRecent.concat(this.graphStore.findBySource(source, since));
+        }
+        return allRecent.sort((a, b) => b.timestamp - a.timestamp);
+    }
     async recall(query, options = {}) {
         const topK = options.topK || 5;
         // 1. Vector Search

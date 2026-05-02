@@ -22,5 +22,6 @@ export declare class MemoryCore {
     constructor(encryptionKey: Buffer);
     init(): Promise<void>;
     ingest(event: RawEvent): Promise<string>;
+    getRecentNodes(since: number): ContextNode[];
     recall(query: string, options?: RecallOptions): Promise<RecallResult>;
 }

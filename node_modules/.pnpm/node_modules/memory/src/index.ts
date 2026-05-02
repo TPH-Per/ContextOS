@@ -76,6 +76,16 @@ export class MemoryCore {
     return id;
   }
 
+  getRecentNodes(since: number): ContextNode[] {
+    // We'll use the graph store to find recent nodes from any source
+    const sources: AppSource[] = ['vscode', 'slack', 'gmail', 'notion', 'github'];
+    let allRecent: ContextNode[] = [];
+    for (const source of sources) {
+      allRecent = allRecent.concat(this.graphStore.findBySource(source, since));
+    }
+    return allRecent.sort((a, b) => b.timestamp - a.timestamp);
+  }
+
   async recall(query: string, options: RecallOptions = {}): Promise<RecallResult> {
     const topK = options.topK || 5;
     
