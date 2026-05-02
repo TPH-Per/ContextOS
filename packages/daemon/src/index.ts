@@ -1,0 +1,79 @@
+import jayson from 'jayson/promise/index.js';
+import { MemoryCore, type RawEvent, type RecallOptions } from 'memory';
+import { getOrCreateSalt, deriveKey } from 'memory/crypto';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { existsSync, unlinkSync } from 'node:fs';
+import readline from 'node:readline/promises';
+
+const CONFIG_DIR = join(homedir(), '.contextOS');
+const SOCKET_PATH = process.platform === 'win32' 
+  ? join('\\\\.\\pipe\\', 'contextOS-daemon') // Use named pipe on Windows
+  : join(CONFIG_DIR, 'daemon.sock');
+
+export class Daemon {
+  private memoryCore: MemoryCore | null = null;
+  private server: any;
+  private startTime = Date.now();
+
+  async start() {
+    console.log('ContextOS Daemon starting...');
+
+    const passphrase = await this.getPassphrase();
+    const salt = getOrCreateSalt();
+    const key = deriveKey(passphrase, salt);
+
+    this.memoryCore = new MemoryCore(key);
+    await this.memoryCore.init();
+
+    const methods = {
+      ingest: async (event: RawEvent) => {
+        return await this.memoryCore!.ingest(event);
+      },
+      recall: async (args: { query: string, options?: RecallOptions }) => {
+        const { query, options } = args;
+        return await this.memoryCore!.recall(query, options);
+      },
+      status: async () => {
+        return {
+          uptime: Math.floor((Date.now() - this.startTime) / 1000),
+          nodeCount: 'unknown',
+          activeSources: ['vscode', 'slack']
+        };
+      }
+    };
+
+    // Use regular jayson (non-promise version) for easier TCP server setup if needed
+    // but I'll stick to promise version and use the correct factory
+    const jaysonServer = (jayson as any).Server(methods);
+
+    if (process.platform !== 'win32' && existsSync(SOCKET_PATH)) {
+      unlinkSync(SOCKET_PATH);
+    }
+
+    jaysonServer.tcp().listen(SOCKET_PATH, () => {
+      console.log(`Daemon listening on ${SOCKET_PATH}`);
+    });
+  }
+
+  private async getPassphrase(): Promise<string> {
+    if (process.env.CONTEXTOS_PASSPHRASE) {
+      return process.env.CONTEXTOS_PASSPHRASE;
+    }
+
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout
+    });
+
+    const pass = await rl.question('Enter ContextOS passphrase: ');
+    rl.close();
+    return pass;
+  }
+}
+
+// Run if this is the main module
+if (process.argv[1] && (process.argv[1].endsWith('index.js') || process.argv[1].endsWith('index.ts'))) {
+  const daemon = new Daemon();
+  daemon.start().catch(console.error);
+}

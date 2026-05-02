@@ -1,0 +1,13 @@
+[Unit]
+Description=ContextOS Daemon
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/node /opt/contextOS/packages/daemon/dist/index.js
+Restart=always
+User=%i
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/contextOS
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,34 @@
+{
+  "name": "contextos-monorepo",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "build": "pnpm --recursive build",
+    "daemon": "node daemon.js"
+  },
+  "bin": {
+    "contextos-daemon": "daemon.js"
+  },
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "adapters/*"
+  ],
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^1.0.0"
+  },
+  "dependencies": {
+    "hnswlib-node": "^3.0.0",
+    "jayson": "^4.3.0",
+    "sharp": "0.34.5"
+  },
+  "pnpm": {
+    "overrides": {
+      "sharp": "0.34.5"
+    }
+  }
+}
